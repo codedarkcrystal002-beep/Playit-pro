@@ -527,4 +527,35 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer>
                           stream: GlobalAudio.player.playerStateStream,
                           builder: (_, snap) {
                             final playing = snap.data?.playing ?? false;
-                            return IconBut
+                            return IconButton(
+                              icon: Icon(
+                                playing
+                                    ? Icons.pause_circle_filled
+                                    : Icons.play_circle_filled,
+                                color: widget.accent,
+                                size: 68,
+                              ),
+                              onPressed: () => playing
+                                  ? GlobalAudio.player.pause()
+                                  : GlobalAudio.player.play(),
+                            );
+                          },
+                        ),
+                        const SizedBox(width: 18),
+                        IconButton(
+                          icon: const Icon(Icons.skip_next, color: Colors.white, size: 36),
+                          onPressed: GlobalAudio.next,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
