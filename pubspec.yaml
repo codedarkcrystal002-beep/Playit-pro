@@ -25,8 +25,6 @@ dependencies:
   screen_brightness: ^2.1.1
   volume_controller: ^3.4.0
   file_picker: ^10.3.10
-  
-    
 
 dev_dependencies:
   flutter_test:
@@ -42,4 +40,3 @@ flutter_launcher_icons:
 
 flutter:
   uses-material-design: true
-  
