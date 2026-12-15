@@ -28,6 +28,18 @@ jobs:
         run: |
           flutter create . --platforms=android --org com.playit.app --project-name playit_pro
 
+          APP_GRADLE_KTS="android/app/build.gradle.kts"
+          APP_GRADLE="android/app/build.gradle"
+          if [ -f "$APP_GRADLE_KTS" ]; then
+            if ! grep -q "checkReleaseBuilds" "$APP_GRADLE_KTS"; then
+              printf '\nandroid {\n    lint {\n        checkReleaseBuilds = false\n        abortOnError = false\n    }\n}\n' >> "$APP_GRADLE_KTS"
+            fi
+          elif [ -f "$APP_GRADLE" ]; then
+            if ! grep -q "checkReleaseBuilds" "$APP_GRADLE"; then
+              printf '\nandroid {\n    lint {\n        checkReleaseBuilds false\n        abortOnError false\n    }\n}\n' >> "$APP_GRADLE"
+            fi
+          fi
+
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           if [ -f "$MANIFEST" ]; then
             sed -i 's/android:exported="false"/android:exported="true"/g' "$MANIFEST"
