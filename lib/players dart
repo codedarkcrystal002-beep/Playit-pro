@@ -1934,4 +1934,4 @@ class _CircleVisualizerPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _CircleVisualizerPainter old) =>
       old.phase != phase || old.isPlaying != isPlaying || old.color != color;
-}
+
