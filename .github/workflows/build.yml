@@ -9,23 +9,32 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
           cache: true
 
       - name: Setup Project & Mirror
         run: |
-          flutter create . --platforms=android
-          [ -f android/settings.gradle ] && sed -i 's/mavenCentral()/mavenCentral(); maven { url "https:\/\/maven.google.com" }/g' android/settings.gradle
-          [ -f android/settings.gradle.kts ] && sed -i 's/mavenCentral()/mavenCentral(); maven(url = "https:\/\/maven.google.com")/g' android/settings.gradle.kts
-          [ -f android/build.gradle ] && sed -i 's/mavenCentral()/mavenCentral(); maven { url "https:\/\/maven.google.com" }/g' android/build.gradle
-          [ -f android/build.gradle.kts ] && sed -i 's/mavenCentral()/mavenCentral(); maven(url = "https:\/\/maven.google.com")/g' android/build.gradle.kts
+          flutter create . --platforms=android --org com.playit.app --project-name playit_pro
 
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          if [ -f "$MANIFEST" ]; then
+            sed -i 's/android:exported="false"/android:exported="true"/g' "$MANIFEST"
+          fi
 
           MAIN_KT=$(find android/app/src/main/kotlin -name "MainActivity.kt" | head -n 1)
-          PKG=$(grep -oE 'package="[^"]+"' android/app/src/main/AndroidManifest.xml | head -n 1 | sed 's/package="//;s/"//')
+          PKG=$(grep -oE 'package="[^"]+"' "$MANIFEST" | head -n 1 | sed 's/package="//;s/"//')
           [ -z "$PKG" ] && PKG="com.playit.app"
           mkdir -p "android/app/src/main/kotlin/$(echo "$PKG" | tr '.' '/')"
           TARGET_KT="android/app/src/main/kotlin/$(echo "$PKG" | tr '.' '/')/MainActivity.kt"
