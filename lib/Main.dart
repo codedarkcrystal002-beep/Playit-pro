@@ -3,18 +3,20 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 import 'dart:ui';
+
 import 'package:flutter/material.dart';
-import 'package:photo_manager/photo_manager.dart';
-import 'package:media_kit/media_kit.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import 'package:permission_handler/permission_handler.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:image_cropper/image_cropper.dart';
-import 'package:path_provider/path_provider.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:just_audio/just_audio.dart' as ja;
 import 'package:just_audio_background/just_audio_background.dart';
-import 'players.dart';
+import 'package:media_kit/media_kit.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:permission_handler/permission_handler.dart';
+import 'package:photo_manager/photo_manager.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
 import 'me_screens.dart';
+import 'players.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -27,12 +29,13 @@ Future<void> main() async {
     androidStopForegroundOnPause: false,
     notificationColor: const Color(0xFFFF4D6D),
   );
-  
+
   runApp(const PlayitApp());
 }
 
 class PlayitApp extends StatefulWidget {
   const PlayitApp({super.key});
+
   @override
   State<PlayitApp> createState() => _PlayitAppState();
 }
@@ -51,14 +54,16 @@ class _PlayitAppState extends State<PlayitApp> {
 
   Future<void> _loadPrefs() async {
     final p = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    final wp = p.getString('wall');
+    final validWp = (wp != null && File(wp).existsSync()) ? wp : null;
     setState(() {
       _accent = Color(p.getInt('accent') ?? 0xFF00E676);
-      final wp = p.getString('wall');
-      _wallpaper = (wp != null && File(wp).existsSync()) ? wp : null;
+      _wallpaper = validWp;
       _opacity = p.getDouble('opacity') ?? 0.55;
       _blur = p.getDouble('blur') ?? 0.0;
     });
-    GlobalAudio.wallPath = _wallpaper;
+    GlobalAudio.wallPath = validWp;
   }
 
   Future<void> _saveTheme(Color c, String? w, double op, double bl) async {
@@ -72,6 +77,7 @@ class _PlayitAppState extends State<PlayitApp> {
     await p.setDouble('opacity', op);
     await p.setDouble('blur', bl);
     GlobalAudio.wallPath = w;
+    if (!mounted) return;
     setState(() {
       _accent = c;
       _wallpaper = w;
@@ -146,16 +152,29 @@ class _HomeShellState extends State<HomeShell> {
     _initScan();
   }
 
+  @override
+  void dispose() {
+    _mainPageCtrl.dispose();
+    _vidSubCtrl.dispose();
+    _audSubCtrl.dispose();
+    super.dispose();
+  }
+
   Future<void> _initScan() async {
-    if (_videos.isEmpty && _audios.isEmpty) setState(() => _loading = true);
-    
+    if (_videos.isEmpty && _audios.isEmpty && mounted) {
+      setState(() => _loading = true);
+    }
+
     final p = await SharedPreferences.getInstance();
-    _hiddenIds = (p.getStringList('hidden_ids') ?? []).toSet();
-    _favIds = (p.getStringList('fav_ids') ?? []).toSet();
+    final hiddenIds = (p.getStringList('hidden_ids') ?? []).toSet();
+    final favIds = (p.getStringList('fav_ids') ?? []).toSet();
     final artKeys = p.getStringList('art_keys') ?? [];
+    final songArts = <String, String>{};
     for (final k in artKeys) {
       final path = p.getString('art_$k');
-      if (path != null && File(path).existsSync()) _songArts[k] = path;
+      if (path != null && File(path).existsSync()) {
+        songArts[k] = path;
+      }
     }
 
     if (Platform.isAndroid) {
@@ -169,8 +188,12 @@ class _HomeShellState extends State<HomeShell> {
     }
 
     final ps = await PhotoManager.requestPermissionExtend();
+    if (!mounted) return;
     if (!ps.isAuth && !ps.hasAccess) {
       setState(() {
+        _hiddenIds = hiddenIds;
+        _favIds = favIds;
+        _songArts = songArts;
         _permDenied = true;
         _loading = false;
       });
@@ -193,8 +216,8 @@ class _HomeShellState extends State<HomeShell> {
       if (total > 0) auds = await aAll.first.getAssetListRange(start: 0, end: total);
     }
 
-    vids = vids.where((e) => !_hiddenIds.contains(e.id)).toList();
-    auds = auds.where((e) => !_hiddenIds.contains(e.id)).toList();
+    vids = vids.where((e) => !hiddenIds.contains(e.id)).toList();
+    auds = auds.where((e) => !hiddenIds.contains(e.id)).toList();
 
     final nonEmptyVids = <AssetPathEntity>[];
     for (final f in vPaths) {
@@ -205,7 +228,11 @@ class _HomeShellState extends State<HomeShell> {
       if (!f.isAll && (await f.assetCountAsync) > 0) nonEmptyAuds.add(f);
     }
 
+    if (!mounted) return;
     setState(() {
+      _hiddenIds = hiddenIds;
+      _favIds = favIds;
+      _songArts = songArts;
       _videos = vids;
       _audios = auds;
       _vidFolders = nonEmptyVids;
@@ -215,7 +242,6 @@ class _HomeShellState extends State<HomeShell> {
     });
     _applySort();
   }
-  
 
   int _naturalCompare(String a, String b) {
     final reg = RegExp(r'(\d+|\D+)');
@@ -253,11 +279,16 @@ class _HomeShellState extends State<HomeShell> {
     setState(() {
       _videos.sort(cmp);
       _audios.sort(cmp);
-      _vidFolders.sort((a, b) => _sortAsc ? _naturalCompare(a.name, b.name) : _naturalCompare(b.name, a.name));
-      _audFolders.sort((a, b) => _sortAsc ? _naturalCompare(a.name, b.name) : _naturalCompare(b.name, a.name));
+      _vidFolders.sort(
+        (a, b) => _sortAsc ? _naturalCompare(a.name, b.name) : _naturalCompare(b.name, a.name),
+      );
+      _audFolders.sort(
+        (a, b) => _sortAsc ? _naturalCompare(a.name, b.name) : _naturalCompare(b.name, a.name),
+      );
     });
   }
-    Future<void> _setSongCover(String id) async {
+
+  Future<void> _setSongCover(String id) async {
     final xf = await ImagePicker().pickImage(source: ImageSource.gallery);
     if (xf == null) return;
     final cropped = await ImageCropper().cropImage(
@@ -281,11 +312,13 @@ class _HomeShellState extends State<HomeShell> {
     final keys = (p.getStringList('art_keys') ?? []).toSet()..add(id);
     await p.setStringList('art_keys', keys.toList());
     await p.setString('art_$id', dest);
+    if (!mounted) return;
     setState(() => _songArts[id] = dest);
   }
 
   Future<void> _toggleFav(String id) async {
     final p = await SharedPreferences.getInstance();
+    if (!mounted) return;
     setState(() {
       if (_favIds.contains(id)) {
         _favIds.remove(id);
@@ -298,30 +331,32 @@ class _HomeShellState extends State<HomeShell> {
 
   Future<void> _moveToRecycleBin(AssetEntity item, bool isVid) async {
     final f = await item.originFile ?? await item.file;
-    
     if (f == null) return;
     final p = await SharedPreferences.getInstance();
     final bin = p.getStringList('recycle_bin') ?? [];
-    bin.add('${item.id}|${item.title ?? 'File'}|${f.path}|${isVid ? 'v' : 'a'}|${DateTime.now().millisecondsSinceEpoch}');
+    bin.add(
+      '${item.id}|${item.title ?? 'File'}|${f.path}|${isVid ? 'v' : 'a'}|${DateTime.now().millisecondsSinceEpoch}',
+    );
     await p.setStringList('recycle_bin', bin);
     _hiddenIds.add(item.id);
     await p.setStringList('hidden_ids', _hiddenIds.toList());
+    if (!mounted) return;
     setState(() {
       _videos.removeWhere((e) => e.id == item.id);
       _audios.removeWhere((e) => e.id == item.id);
     });
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: const Text('Moved to Recycle Bin'), backgroundColor: widget.accent),
-      );
-    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: const Text('Moved to Recycle Bin'), backgroundColor: widget.accent),
+    );
   }
 
   void _openSortSheet() {
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.black,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
       builder: (ctx) => StatefulBuilder(
         builder: (_, setSt) => Padding(
           padding: const EdgeInsets.all(20),
@@ -329,7 +364,10 @@ class _HomeShellState extends State<HomeShell> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Sort by', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: widget.accent)),
+              Text(
+                'Sort by',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: widget.accent),
+              ),
               const SizedBox(height: 12),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceAround,
@@ -382,7 +420,10 @@ class _HomeShellState extends State<HomeShell> {
             child: Icon(icon, color: sel ? Colors.black : Colors.white),
           ),
           const SizedBox(height: 6),
-          Text(label, style: TextStyle(color: sel ? widget.accent : Colors.white70, fontSize: 12)),
+          Text(
+            label,
+            style: TextStyle(color: sel ? widget.accent : Colors.white70, fontSize: 12),
+          ),
         ],
       ),
     );
@@ -417,7 +458,8 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   Widget build(BuildContext context) {
-    final bool showSortBtn = (_navIndex == 0 && (_videoSubTab == 0 || _videoSubTab == 2)) ||
+    final bool showSortBtn =
+        (_navIndex == 0 && (_videoSubTab == 0 || _videoSubTab == 2)) ||
         (_navIndex == 1 && (_musicSubTab == 0 || _musicSubTab == 2));
 
     return Stack(
@@ -451,14 +493,16 @@ class _HomeShellState extends State<HomeShell> {
               style: TextStyle(color: widget.accent, fontWeight: FontWeight.bold, fontSize: 23),
             ),
             actions: [
-              
               if (_navIndex != 2)
                 IconButton(icon: const Icon(Icons.search, color: Colors.white), onPressed: _openSearch),
               if (showSortBtn)
                 IconButton(icon: const Icon(Icons.swap_vert, color: Colors.white), onPressed: _openSortSheet),
               if (_navIndex == 0 && _videoSubTab == 0)
                 IconButton(
-                  icon: Icon(_isGrid ? Icons.view_list_rounded : Icons.grid_view_rounded, color: Colors.white),
+                  icon: Icon(
+                    _isGrid ? Icons.view_list_rounded : Icons.grid_view_rounded,
+                    color: Colors.white,
+                  ),
                   onPressed: () => setState(() => _isGrid = !_isGrid),
                 ),
             ],
@@ -470,13 +514,16 @@ class _HomeShellState extends State<HomeShell> {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Text('Storage Permission Required to Load Videos & Music', textAlign: TextAlign.center),
+                          const Text(
+                            'Storage Permission Required to Load Videos & Music',
+                            textAlign: TextAlign.center,
+                          ),
                           const SizedBox(height: 12),
                           ElevatedButton(
                             style: ElevatedButton.styleFrom(backgroundColor: widget.accent),
                             onPressed: () async {
                               await openAppSettings();
-                              _initScan();
+                              await _initScan();
                             },
                             child: const Text('Grant Permission', style: TextStyle(color: Colors.black)),
                           ),
@@ -522,16 +569,44 @@ class _HomeShellState extends State<HomeShell> {
       ],
     );
   }
-    Widget _buildMediaTab(bool isVid) {
+
+  Widget _buildMediaTab(bool isVid) {
     final sub = isVid ? _videoSubTab : _musicSubTab;
     final subCtrl = isVid ? _vidSubCtrl : _audSubCtrl;
     return Column(
       children: [
         Row(
           children: [
-            _subTabBtn(isVid ? 'Video' : 'All Songs', 0, sub, (v) => subCtrl.animateToPage(v, duration: const Duration(milliseconds: 240), curve: Curves.easeOut)),
-            _subTabBtn('Playlist', 1, sub, (v) => subCtrl.animateToPage(v, duration: const Duration(milliseconds: 240), curve: Curves.easeOut)),
-            _subTabBtn('Folder', 2, sub, (v) => subCtrl.animateToPage(v, duration: const Duration(milliseconds: 240), curve: Curves.easeOut)),
+            _subTabBtn(
+              isVid ? 'Video' : 'All Songs',
+              0,
+              sub,
+              (v) => subCtrl.animateToPage(
+                v,
+                duration: const Duration(milliseconds: 240),
+                curve: Curves.easeOut,
+              ),
+            ),
+            _subTabBtn(
+              'Playlist',
+              1,
+              sub,
+              (v) => subCtrl.animateToPage(
+                v,
+                duration: const Duration(milliseconds: 240),
+                curve: Curves.easeOut,
+              ),
+            ),
+            _subTabBtn(
+              'Folder',
+              2,
+              sub,
+              (v) => subCtrl.animateToPage(
+                v,
+                duration: const Duration(milliseconds: 240),
+                curve: Curves.easeOut,
+              ),
+            ),
           ],
         ),
         const SizedBox(height: 6),
@@ -585,7 +660,9 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Widget _buildFolderList(List<AssetPathEntity> folders, bool isVid) {
-    if (folders.isEmpty) return const Center(child: Text('No folders found', style: TextStyle(color: Colors.white54)));
+    if (folders.isEmpty) {
+      return const Center(child: Text('No folders found', style: TextStyle(color: Colors.white54)));
+    }
     return RefreshIndicator(
       color: widget.accent,
       onRefresh: _initScan,
@@ -599,7 +676,10 @@ class _HomeShellState extends State<HomeShell> {
             builder: (_, snap) => ListTile(
               leading: Icon(Icons.folder_rounded, color: widget.accent, size: 42),
               title: Text(f.name, style: const TextStyle(fontWeight: FontWeight.w500)),
-              subtitle: Text('${snap.data ?? 0} ${isVid ? 'videos' : 'songs'}', style: const TextStyle(color: Colors.white54, fontSize: 12)),
+              subtitle: Text(
+                '${snap.data ?? 0} ${isVid ? 'videos' : 'songs'}',
+                style: const TextStyle(color: Colors.white54, fontSize: 12),
+              ),
               onTap: () => Navigator.push(
                 context,
                 MaterialPageRoute(
@@ -625,7 +705,14 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Widget _buildMediaList(List<AssetEntity> items, bool isVid) {
-    if (items.isEmpty) return Center(child: Text(isVid ? 'No videos found' : 'No songs found', style: const TextStyle(color: Colors.white54)));
+    if (items.isEmpty) {
+      return Center(
+        child: Text(
+          isVid ? 'No videos found' : 'No songs found',
+          style: const TextStyle(color: Colors.white54),
+        ),
+      );
+    }
     if (isVid && _isGrid) {
       return GridView.builder(
         padding: const EdgeInsets.fromLTRB(12, 4, 12, 130),
@@ -688,7 +775,8 @@ class _HomeShellState extends State<HomeShell> {
         itemCount: items.length,
         itemBuilder: (_, i) {
           final item = items[i];
-          final dur = '${(item.duration / 60).floor().toString().padLeft(2, '0')}:${(item.duration % 60).toString().padLeft(2, '0')}';
+          final dur =
+              '${(item.duration / 60).floor().toString().padLeft(2, '0')}:${(item.duration % 60).toString().padLeft(2, '0')}';
           final artPath = _songArts[item.id];
 
           return ValueListenableBuilder<AssetEntity?>(
@@ -712,7 +800,10 @@ class _HomeShellState extends State<HomeShell> {
                               right: 4,
                               child: Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-                                decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(4)),
+                                decoration: BoxDecoration(
+                                  color: Colors.black87,
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
                                 child: Text(dur, style: const TextStyle(fontSize: 10, color: Colors.white)),
                               ),
                             ),
@@ -743,7 +834,10 @@ class _HomeShellState extends State<HomeShell> {
                 ),
                 subtitle: Text(
                   isVid ? '${item.width}x${item.height}' : dur,
-                  style: TextStyle(fontSize: 11, color: isPlayingThisSong ? widget.accent.withValues(alpha: 0.85) : Colors.white54),
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: isPlayingThisSong ? widget.accent.withValues(alpha: 0.85) : Colors.white54,
+                  ),
                 ),
                 trailing: IconButton(
                   icon: const Icon(Icons.more_vert, size: 18, color: Colors.white54),
@@ -773,13 +867,18 @@ class _HomeShellState extends State<HomeShell> {
                                 final keys = (p.getStringList('art_keys') ?? []).toSet()..remove(item.id);
                                 await p.setStringList('art_keys', keys.toList());
                                 await p.remove('art_${item.id}');
+                                if (!mounted) return;
                                 setState(() => _songArts.remove(item.id));
                               },
                             ),
-                          
                           ListTile(
-                                                        leading: Icon(_favIds.contains(item.id) ? Icons.star : Icons.star_border, color: widget.accent),
-                            title: Text(_favIds.contains(item.id) ? 'Remove from Favorites' : 'Add to Favorites'),
+                            leading: Icon(
+                              _favIds.contains(item.id) ? Icons.star : Icons.star_border,
+                              color: widget.accent,
+                            ),
+                            title: Text(
+                              _favIds.contains(item.id) ? 'Remove from Favorites' : 'Add to Favorites',
+                            ),
                             onTap: () {
                               _toggleFav(item.id);
                               Navigator.pop(ctx);
@@ -791,16 +890,17 @@ class _HomeShellState extends State<HomeShell> {
                             onTap: () async {
                               Navigator.pop(ctx);
                               final p = await SharedPreferences.getInstance();
-                              final pls = (p.getStringList(isVid ? 'vid_playlists' : 'aud_playlists') ?? ['Favorites'])
+                              final pls = (p.getStringList(isVid ? 'vid_playlists' : 'aud_playlists') ??
+                                      ['Favorites'])
                                   .where((n) => n != 'Favorites')
                                   .toList();
+                              if (!mounted) return;
                               if (pls.isEmpty) {
-                                if (mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Create a playlist first in Playlist tab')));
-                                }
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(content: Text('Create a playlist first in Playlist tab')),
+                                );
                                 return;
                               }
-                              if (!mounted) return;
                               showModalBottomSheet(
                                 context: context,
                                 backgroundColor: Colors.black,
@@ -818,10 +918,14 @@ class _HomeShellState extends State<HomeShell> {
                                         await p.setStringList(key, ids);
                                       }
                                       if (pCtx.mounted) Navigator.pop(pCtx);
-                                      if (mounted) {
-                                        setState(() {});
-                                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Added to ${pls[idx]}'), backgroundColor: widget.accent));
-                                      }
+                                      if (!mounted) return;
+                                      setState(() {});
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(
+                                          content: Text('Added to ${pls[idx]}'),
+                                          backgroundColor: widget.accent,
+                                        ),
+                                      );
                                     },
                                   ),
                                 ),
@@ -857,22 +961,21 @@ class _HomeShellState extends State<HomeShell> {
                     );
                   } else {
                     await GlobalAudio.playList(items, i);
-                    if (mounted) {
-                      await Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => VinylAudioPlayer(
-                            accent: widget.accent,
-                            wall: widget.wallpaper,
-                            opacity: widget.opacity,
-                            blur: widget.blur,
-                            favIds: _favIds,
-                            songArts: _songArts,
-                            onToggleFav: _toggleFav,
-                          ),
+                    if (!mounted) return;
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => VinylAudioPlayer(
+                          accent: widget.accent,
+                          wall: widget.wallpaper,
+                          opacity: widget.opacity,
+                          blur: widget.blur,
+                          favIds: _favIds,
+                          songArts: _songArts,
+                          onToggleFav: _toggleFav,
                         ),
-                      );
-                    }
+                      ),
+                    );
                   }
                 },
               );
@@ -881,8 +984,9 @@ class _HomeShellState extends State<HomeShell> {
         },
       ),
     );
-  }         
-    Widget _buildFloatingNavBar() {
+  }
+
+  Widget _buildFloatingNavBar() {
     return Container(
       margin: const EdgeInsets.fromLTRB(26, 4, 26, 10),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -906,7 +1010,11 @@ class _HomeShellState extends State<HomeShell> {
   Widget _navPillItem(int idx, IconData icon, String label) {
     final sel = _navIndex == idx;
     return GestureDetector(
-      onTap: () => _mainPageCtrl.animateToPage(idx, duration: const Duration(milliseconds: 260), curve: Curves.easeOut),
+      onTap: () => _mainPageCtrl.animateToPage(
+        idx,
+        duration: const Duration(milliseconds: 260),
+        curve: Curves.easeOut,
+      ),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 220),
         padding: EdgeInsets.symmetric(horizontal: sel ? 22 : 16, vertical: 10),
@@ -922,7 +1030,12 @@ class _HomeShellState extends State<HomeShell> {
               const SizedBox(width: 8),
               Text(
                 label,
-                style: TextStyle(color: widget.accent, fontWeight: FontWeight.bold, fontSize: 13, letterSpacing: 0.6),
+                style: TextStyle(
+                  color: widget.accent,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 13,
+                  letterSpacing: 0.6,
+                ),
               ),
             ],
           ],
@@ -977,7 +1090,11 @@ class _HomeShellState extends State<HomeShell> {
                   builder: (_, snap) {
                     final playing = snap.data?.playing ?? false;
                     return IconButton(
-                      icon: Icon(playing ? Icons.pause_circle : Icons.play_circle, color: widget.accent, size: 32),
+                      icon: Icon(
+                        playing ? Icons.pause_circle : Icons.play_circle,
+                        color: widget.accent,
+                        size: 32,
+                      ),
                       onPressed: () => playing ? GlobalAudio.player.pause() : GlobalAudio.player.play(),
                     );
                   },
@@ -998,10 +1115,12 @@ class _HomeShellState extends State<HomeShell> {
       },
     );
   }
-        }
-        class _MiniPlayingBars extends StatefulWidget {
+}
+
+class _MiniPlayingBars extends StatefulWidget {
   final Color color;
   const _MiniPlayingBars({required this.color});
+
   @override
   State<_MiniPlayingBars> createState() => _MiniPlayingBarsState();
 }
@@ -1012,7 +1131,8 @@ class _MiniPlayingBarsState extends State<_MiniPlayingBars> with SingleTickerPro
   @override
   void initState() {
     super.initState();
-    _ctrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 550))..repeat(reverse: true);
+    _ctrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 550))
+      ..repeat(reverse: true);
   }
 
   @override
@@ -1042,11 +1162,16 @@ class _MiniPlayingBarsState extends State<_MiniPlayingBars> with SingleTickerPro
                 mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [h1, h2, h3, h4]
-                    .map((h) => Container(
-                          width: 3,
-                          height: h,
-                          decoration: BoxDecoration(color: widget.color, borderRadius: BorderRadius.circular(2)),
-                        ))
+                    .map(
+                      (h) => Container(
+                        width: 3,
+                        height: h,
+                        decoration: BoxDecoration(
+                          color: widget.color,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    )
                     .toList(),
               ),
             );
@@ -1061,14 +1186,26 @@ class AssetThumbWidget extends StatelessWidget {
   final AssetEntity asset;
   final int width;
   final int height;
-  const AssetThumbWidget({super.key, required this.asset, required this.width, required this.height});
+
+  const AssetThumbWidget({
+    super.key,
+    required this.asset,
+    required this.width,
+    required this.height,
+  });
+
   @override
   Widget build(BuildContext context) {
     return FutureBuilder<Uint8List?>(
       future: asset.thumbnailDataWithSize(ThumbnailSize(width, height)),
       builder: (_, snap) {
-        if (snap.data != null) return Image.memory(snap.data!, fit: BoxFit.cover, gaplessPlayback: true);
-        return Container(color: Colors.white10, child: const Icon(Icons.video_file, color: Colors.white30));
+        if (snap.data != null) {
+          return Image.memory(snap.data!, fit: BoxFit.cover, gaplessPlayback: true);
+        }
+        return Container(
+          color: Colors.white10,
+          child: const Icon(Icons.video_file, color: Colors.white30),
+        );
       },
     );
   }
@@ -1119,6 +1256,7 @@ class _FolderItemsScreenState extends State<FolderItemsScreen> {
     final c = await widget.folder.assetCountAsync;
     if (c > 0) {
       final raw = await widget.folder.getAssetListRange(start: 0, end: c);
+      if (!mounted) return;
       setState(() => _list = raw.where((e) => !widget.hiddenIds.contains(e.id)).toList());
       _applySort();
     }
@@ -1164,7 +1302,9 @@ class _FolderItemsScreenState extends State<FolderItemsScreen> {
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.black,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
       builder: (ctx) => StatefulBuilder(
         builder: (_, setSt) => Padding(
           padding: const EdgeInsets.all(20),
@@ -1172,7 +1312,10 @@ class _FolderItemsScreenState extends State<FolderItemsScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Sort by', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: widget.accent)),
+              Text(
+                'Sort by',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: widget.accent),
+              ),
               const SizedBox(height: 12),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceAround,
@@ -1225,7 +1368,10 @@ class _FolderItemsScreenState extends State<FolderItemsScreen> {
             child: Icon(icon, color: sel ? Colors.black : Colors.white),
           ),
           const SizedBox(height: 6),
-          Text(label, style: TextStyle(color: sel ? widget.accent : Colors.white70, fontSize: 12)),
+          Text(
+            label,
+            style: TextStyle(color: sel ? widget.accent : Colors.white70, fontSize: 12),
+          ),
         ],
       ),
     );
@@ -1245,7 +1391,9 @@ class _FolderItemsScreenState extends State<FolderItemsScreen> {
     return Container(
       decoration: BoxDecoration(
         color: const Color(0xFF141810),
-        image: widget.wall != null ? DecorationImage(image: FileImage(File(widget.wall!)), fit: BoxFit.cover) : null,
+        image: widget.wall != null
+            ? DecorationImage(image: FileImage(File(widget.wall!)), fit: BoxFit.cover)
+            : null,
       ),
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: widget.bl, sigmaY: widget.bl),
@@ -1255,8 +1403,14 @@ class _FolderItemsScreenState extends State<FolderItemsScreen> {
             backgroundColor: Colors.transparent,
             title: Text(widget.folder.name),
             actions: [
-              IconButton(icon: const Icon(Icons.refresh_rounded, color: Colors.white), onPressed: _load),
-              IconButton(icon: const Icon(Icons.swap_vert, color: Colors.white), onPressed: _openFolderSort),
+              IconButton(
+                icon: const Icon(Icons.refresh_rounded, color: Colors.white),
+                onPressed: _load,
+              ),
+              IconButton(
+                icon: const Icon(Icons.swap_vert, color: Colors.white),
+                onPressed: _openFolderSort,
+              ),
             ],
           ),
           body: RefreshIndicator(
@@ -1284,16 +1438,21 @@ class _FolderItemsScreenState extends State<FolderItemsScreen> {
                               ),
                             )
                           : Container(
-                                                          width: 44,
+                              width: 44,
                               height: 44,
                               decoration: BoxDecoration(
                                 color: widget.accent.withValues(alpha: 0.16),
                                 borderRadius: BorderRadius.circular(8),
                                 image: artPath != null && File(artPath).existsSync()
-                                    ? DecorationImage(image: FileImage(File(artPath)), fit: BoxFit.cover)
+                                    ? DecorationImage(
+                                        image: FileImage(File(artPath)),
+                                        fit: BoxFit.cover,
+                                      )
                                     : null,
                               ),
-                              child: artPath == null ? Icon(Icons.music_note, color: widget.accent) : null,
+                              child: artPath == null
+                                  ? Icon(Icons.music_note, color: widget.accent)
+                                  : null,
                             ),
                       title: Text(
                         item.title ?? 'File',
@@ -1387,7 +1546,11 @@ class _PlaylistTabViewState extends State<PlaylistTabView> {
 
   Future<void> _load() async {
     final p = await SharedPreferences.getInstance();
-    setState(() => _names = p.getStringList(widget.isVid ? 'vid_playlists' : 'aud_playlists') ?? ['Favorites']);
+    if (!mounted) return;
+    setState(
+      () => _names =
+          p.getStringList(widget.isVid ? 'vid_playlists' : 'aud_playlists') ?? ['Favorites'],
+    );
   }
 
   Future<void> _createPlaylist() async {
@@ -1407,7 +1570,7 @@ class _PlaylistTabViewState extends State<PlaylistTabView> {
                 _names.add(n);
                 final p = await SharedPreferences.getInstance();
                 await p.setStringList(widget.isVid ? 'vid_playlists' : 'aud_playlists', _names);
-                setState(() {});
+                if (mounted) setState(() {});
               }
               if (ctx.mounted) Navigator.pop(ctx);
             },
@@ -1424,7 +1587,10 @@ class _PlaylistTabViewState extends State<PlaylistTabView> {
       padding: const EdgeInsets.only(bottom: 130),
       children: [
         ListTile(
-          leading: CircleAvatar(backgroundColor: widget.accent, child: const Icon(Icons.add, color: Colors.black)),
+          leading: CircleAvatar(
+            backgroundColor: widget.accent,
+            child: const Icon(Icons.add, color: Colors.black),
+          ),
           title: const Text('Create new playlist', style: TextStyle(fontWeight: FontWeight.bold)),
           onTap: _createPlaylist,
         ),
@@ -1432,9 +1598,16 @@ class _PlaylistTabViewState extends State<PlaylistTabView> {
           final isFav = name == 'Favorites';
           final count = isFav ? widget.allItems.where((e) => widget.favIds.contains(e.id)).length : 0;
           return ListTile(
-            leading: Icon(isFav ? Icons.favorite : Icons.playlist_play, color: widget.accent, size: 32),
+            leading: Icon(
+              isFav ? Icons.favorite : Icons.playlist_play,
+              color: widget.accent,
+              size: 32,
+            ),
             title: Text(name),
-            subtitle: Text(isFav ? '$count items' : 'Tap to open', style: const TextStyle(color: Colors.white54, fontSize: 12)),
+            subtitle: Text(
+              isFav ? '$count items' : 'Tap to open',
+              style: const TextStyle(color: Colors.white54, fontSize: 12),
+            ),
             onTap: () => Navigator.push(
               context,
               MaterialPageRoute(
@@ -1451,14 +1624,17 @@ class _PlaylistTabViewState extends State<PlaylistTabView> {
                   onToggleFav: widget.onToggleFav,
                 ),
               ),
-            ).then((_) => setState(() {})),
+            ).then((_) {
+              if (mounted) setState(() {});
+            }),
           );
         }),
       ],
     );
   }
 }
-        class PlaylistDetailScreen extends StatefulWidget {
+
+class PlaylistDetailScreen extends StatefulWidget {
   final String name;
   final bool isVid;
   final List<AssetEntity> allItems;
@@ -1499,7 +1675,10 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
 
   Future<void> _load() async {
     final p = await SharedPreferences.getInstance();
-    setState(() => _ids = p.getStringList('${widget.isVid ? 'vpl_' : 'apl_'}${widget.name}') ?? []);
+    if (!mounted) return;
+    setState(
+      () => _ids = p.getStringList('${widget.isVid ? 'vpl_' : 'apl_'}${widget.name}') ?? [],
+    );
   }
 
   Future<void> _addItems() async {
@@ -1520,7 +1699,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                 setSt(() => v == true ? _ids.add(item.id) : _ids.remove(item.id));
                 final p = await SharedPreferences.getInstance();
                 await p.setStringList('${widget.isVid ? 'vpl_' : 'apl_'}${widget.name}', _ids);
-                setState(() {});
+                if (mounted) setState(() {});
               },
             );
           },
@@ -1538,7 +1717,9 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
     return Container(
       decoration: BoxDecoration(
         color: const Color(0xFF141810),
-        image: widget.wall != null ? DecorationImage(image: FileImage(File(widget.wall!)), fit: BoxFit.cover) : null,
+        image: widget.wall != null
+            ? DecorationImage(image: FileImage(File(widget.wall!)), fit: BoxFit.cover)
+            : null,
       ),
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: widget.bl, sigmaY: widget.bl),
@@ -1555,7 +1736,10 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
           body: ListView.builder(
             itemCount: items.length,
             itemBuilder: (_, i) => ListTile(
-              leading: Icon(widget.isVid ? Icons.video_file : Icons.music_note, color: widget.accent),
+              leading: Icon(
+                widget.isVid ? Icons.video_file : Icons.music_note,
+                color: widget.accent,
+              ),
               title: Text(items[i].title ?? 'Item', maxLines: 1, overflow: TextOverflow.ellipsis),
               onTap: () {
                 if (widget.isVid) {
@@ -1621,13 +1805,16 @@ class MediaSearchDelegate extends SearchDelegate {
   });
 
   @override
-  ThemeData appBarTheme(BuildContext context) => ThemeData.dark().copyWith(scaffoldBackgroundColor: Colors.black);
+  ThemeData appBarTheme(BuildContext context) =>
+      ThemeData.dark().copyWith(scaffoldBackgroundColor: Colors.black);
 
   @override
-  List<Widget>? buildActions(BuildContext context) => [IconButton(icon: const Icon(Icons.clear), onPressed: () => query = '')];
+  List<Widget>? buildActions(BuildContext context) =>
+      [IconButton(icon: const Icon(Icons.clear), onPressed: () => query = '')];
 
   @override
-  Widget? buildLeading(BuildContext context) => IconButton(icon: const Icon(Icons.arrow_back), onPressed: () => close(context, null));
+  Widget? buildLeading(BuildContext context) =>
+      IconButton(icon: const Icon(Icons.arrow_back), onPressed: () => close(context, null));
 
   @override
   Widget buildResults(BuildContext context) => _list(context);
@@ -1636,7 +1823,9 @@ class MediaSearchDelegate extends SearchDelegate {
   Widget buildSuggestions(BuildContext context) => _list(context);
 
   Widget _list(BuildContext context) {
-    final res = items.where((e) => (e.title ?? '').toLowerCase().contains(query.toLowerCase())).toList();
+    final res = items
+        .where((e) => (e.title ?? '').toLowerCase().contains(query.toLowerCase()))
+        .toList();
     return ListView.builder(
       itemCount: res.length,
       itemBuilder: (_, i) => ListTile(
@@ -1679,4 +1868,3 @@ class MediaSearchDelegate extends SearchDelegate {
     );
   }
 }
-        
